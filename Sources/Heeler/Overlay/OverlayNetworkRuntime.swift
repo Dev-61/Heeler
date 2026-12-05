@@ -958,17 +958,29 @@ actor OverlayNetworkRuntime {
             return .zerotier(
                 ZeroTierConfiguration(
                     networkID: networkID, identity: identity, roots: planet, moons: moons))
-        case .easytier(let networkName, let peers, let hostname, let ipv4):
-            guard let networkSecret = try secret(OverlaySecretAccount.secret(for: network)) else {
+        case .easytier(let networkName, let peers, let hostname, let ipv4, let secureMode, let localPublicKey, let peerPublicKeys):
+            let networkSecret = try secret(OverlaySecretAccount.secret(for: network))
+            let localPrivateKey = try secret(OverlaySecretAccount.easyTierPrivateKey(for: network))
+            if !secureMode, networkSecret == nil {
                 throw misconfigured(String(localized: "The network secret is missing"))
             }
+            let peerConfigs = peers.map { uri in
+                EasyTierPeer(uri: uri, peerPublicKey: peerPublicKeys[uri])
+            }
+            let secureConfig: EasyTierSecureMode? = secureMode
+                ? EasyTierSecureMode(
+                    enabled: true,
+                    localPrivateKey: localPrivateKey,
+                    localPublicKey: localPublicKey)
+                : nil
             return .easytier(
                 EasyTierConfiguration(
                     networkName: networkName,
                     networkSecret: networkSecret,
-                    peers: peers,
+                    peerConfigs: peerConfigs,
                     hostname: hostname,
                     ipv4: ipv4,
+                    secureMode: secureConfig,
                     instanceKey: network.id.uuidString))
         case .easytierConfigServer(_, let machineID, let hostname, let requireEncryption):
             guard let url = try secret(OverlaySecretAccount.secret(for: network)) else {

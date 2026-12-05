@@ -21,7 +21,18 @@ struct OverlayNetwork: Identifiable, Codable, Hashable, Sendable {
         case zerotier(networkID: String, moons: [ZeroTierMoon] = [], planet: Data? = nil)
         /// Peer URIs such as `tcp://public.easytier.top:11010`; `ipv4` is a
         /// fixed virtual address in CIDR form, nil for the network's DHCP.
-        case easytier(networkName: String, peers: [String], hostname: String, ipv4: String? = nil)
+        /// When `secureMode` is true, EasyTier enables `[secure_mode]` and
+        /// allows per-device credential join without a shared `networkSecret`;
+        /// `localPrivateKey` lives in the Keychain under `OverlaySecretAccount.easyTierPrivateKey`.
+        case easytier(
+            networkName: String,
+            peers: [String],
+            hostname: String,
+            ipv4: String? = nil,
+            secureMode: Bool = false,
+            localPublicKey: String? = nil,
+            peerPublicKeys: [String: String] = [:]
+        )
         /// An EasyTier network an EasyTier config server (its web console)
         /// assigns. `server` is the server's `scheme://host:port` only: the
         /// token after it is an account credential and lives in the Keychain
@@ -67,7 +78,7 @@ struct OverlayNetwork: Identifiable, Codable, Hashable, Sendable {
     /// This device's name on the network, where the overlay has one.
     var deviceName: String? {
         switch settings {
-        case .tailscale(let hostname, _), .easytier(_, _, let hostname, _),
+        case .tailscale(let hostname, _), .easytier(_, _, let hostname, _, _, _, _),
             .easytierConfigServer(_, _, let hostname, _):
             hostname
         case .zerotier, .tailcat:
@@ -117,6 +128,7 @@ struct OverlayNetwork: Identifiable, Codable, Hashable, Sendable {
         case id, name, kind
         case hostname, controlURL, networkID, networkName, peers, moons, ipv4, planet
         case source, server, machineID, requireEncryption
+        case secureMode, localPublicKey, peerPublicKeys
     }
 
     /// A moon as persisted: hex text, because the catalog round-trips
@@ -183,7 +195,10 @@ struct OverlayNetwork: Identifiable, Codable, Hashable, Sendable {
                 networkName: try container.decode(String.self, forKey: .networkName),
                 peers: try container.decodeIfPresent([String].self, forKey: .peers) ?? [],
                 hostname: try container.decode(String.self, forKey: .hostname),
-                ipv4: try container.decodeIfPresent(String.self, forKey: .ipv4))
+                ipv4: try container.decodeIfPresent(String.self, forKey: .ipv4),
+                secureMode: try container.decodeIfPresent(Bool.self, forKey: .secureMode) ?? false,
+                localPublicKey: try container.decodeIfPresent(String.self, forKey: .localPublicKey),
+                peerPublicKeys: try container.decodeIfPresent([String: String].self, forKey: .peerPublicKeys) ?? [:])
         case .tailcat:
             settings = .tailcat
         case nil:
@@ -208,11 +223,20 @@ struct OverlayNetwork: Identifiable, Codable, Hashable, Sendable {
                 try container.encode(moons.map(PersistedMoon.init), forKey: .moons)
             }
             try container.encodeIfPresent(planet, forKey: .planet)
-        case .easytier(let networkName, let peers, let hostname, let ipv4):
+        case .easytier(let networkName, let peers, let hostname, let ipv4, let secureMode, let localPublicKey, let peerPublicKeys):
             try container.encode(networkName, forKey: .networkName)
             try container.encode(peers, forKey: .peers)
             try container.encode(hostname, forKey: .hostname)
             try container.encodeIfPresent(ipv4, forKey: .ipv4)
+            if secureMode {
+                try container.encode(secureMode, forKey: .secureMode)
+            }
+            if let localPublicKey, !localPublicKey.isEmpty {
+                try container.encode(localPublicKey, forKey: .localPublicKey)
+            }
+            if !peerPublicKeys.isEmpty {
+                try container.encode(peerPublicKeys, forKey: .peerPublicKeys)
+            }
         case .easytierConfigServer(let server, let machineID, let hostname, let requireEncryption):
             try container.encode(EasyTierSource.configServer.rawValue, forKey: .source)
             try container.encode(server, forKey: .server)
@@ -376,6 +400,13 @@ enum OverlaySecretAccount {
         case .tailcat: "overlay-tailcat-address-\(network.id.uuidString)"
         case .zerotier: nil
         }
+    }
+
+    /// EasyTier secure mode local private key, stored in Keychain apart from
+    /// the optional shared network secret.
+    static func easyTierPrivateKey(for network: OverlayNetwork) -> String? {
+        guard case .easytier = network.settings else { return nil }
+        return "overlay-easytier-privatekey-\(network.id.uuidString)"
     }
 
     /// libzt runs one node per process, so the device has one ZeroTier

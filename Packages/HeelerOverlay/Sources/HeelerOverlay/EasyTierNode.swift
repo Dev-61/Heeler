@@ -142,7 +142,7 @@ final class EasyTierRuntime: Sendable {
             }
             self.instance = instance
             switch configuration.source {
-            case .manual(let networkName, _, _, _):
+            case .manual(let networkName, _, _, _, _):
                 source = .manual(
                     toml: try EasyTierTOML.render(configuration),
                     networkName: networkName.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -400,23 +400,28 @@ enum EasyTierTOML {
     static let supportedPeerSchemes: Set<String> = ["tcp", "udp", "ws", "wss"]
 
     static func render(_ configuration: EasyTierConfiguration) throws -> String {
-        guard case .manual(let rawName, let networkSecret, let rawPeers, let rawIPv4) = configuration.source else {
+        guard case .manual(let rawName, let networkSecret, let rawPeers, let rawIPv4, let secureMode) = configuration.source else {
             throw OverlayError.invalidConfiguration("A config server's network has no local TOML.")
         }
         let networkName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !networkName.isEmpty else {
             throw OverlayError.invalidConfiguration("EasyTier needs a network name.")
         }
-        let peers = rawPeers
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        let peers: [EasyTierPeer] = rawPeers.compactMap { peer in
+            let uri = peer.uri.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !uri.isEmpty else { return nil }
+            let pubKey = peer.peerPublicKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return EasyTierPeer(uri: uri, peerPublicKey: pubKey.flatMap { $0.isEmpty ? nil : $0 })
+        }
         guard !peers.isEmpty else {
             throw OverlayError.invalidConfiguration("EasyTier needs at least one peer.")
         }
         for peer in peers {
-            try validate(peer: peer)
+            try validate(peer: peer.uri)
         }
-        guard !networkSecret.isEmpty else {
+        let secureEnabled = secureMode?.enabled == true
+        let hasSecret = !(networkSecret ?? "").isEmpty
+        guard secureEnabled || hasSecret else {
             throw OverlayError.invalidConfiguration("EasyTier needs a network secret.")
         }
         let hostname = configuration.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -436,10 +441,24 @@ enum EasyTierTOML {
             "",
             "[network_identity]",
             "network_name = \(quoted(networkName))",
-            "network_secret = \(quoted(networkSecret))",
         ]
+        if let networkSecret, !networkSecret.isEmpty {
+            lines.append("network_secret = \(quoted(networkSecret))")
+        }
+        if let secureMode, secureMode.enabled {
+            lines += ["", "[secure_mode]", "enabled = true"]
+            if let priv = secureMode.localPrivateKey?.trimmingCharacters(in: .whitespacesAndNewlines), !priv.isEmpty {
+                lines.append("local_private_key = \(quoted(priv))")
+            }
+            if let pub = secureMode.localPublicKey?.trimmingCharacters(in: .whitespacesAndNewlines), !pub.isEmpty {
+                lines.append("local_public_key = \(quoted(pub))")
+            }
+        }
         for peer in peers {
-            lines += ["", "[[peer]]", "uri = \(quoted(peer))"]
+            lines += ["", "[[peer]]", "uri = \(quoted(peer.uri))"]
+            if let key = peer.peerPublicKey, !key.isEmpty {
+                lines.append("peer_public_key = \(quoted(key))")
+            }
         }
         // Outbound only (heeler_et_start forces the same): no TUN, no relaying
         // of other peers' traffic or of foreign networks, and private mode,

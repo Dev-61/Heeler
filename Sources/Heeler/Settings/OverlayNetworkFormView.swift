@@ -39,6 +39,10 @@ struct OverlayNetworkFormView: View {
         editing.map(store.hasSecret(for:)) ?? false
     }
 
+    private var hasStoredEasyTierPrivateKey: Bool {
+        editing.map(store.hasEasyTierPrivateKey(for:)) ?? false
+    }
+
     private var canSave: Bool {
         draft.canSave(hasStoredSecret: hasStoredSecret)
     }
@@ -337,29 +341,102 @@ struct OverlayNetworkFormView: View {
         Section {
             OverlayFormField(
                 title: String(localized: "Network name"), prompt: String(localized: "Required"), text: $draft.networkName)
-            secretField(String(localized: "Secret"), prompt: String(localized: "Required"))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Peers")
-                TextField(
-                    "Peers", text: $draft.peers,
-                    prompt: Text("tcp://host:11010, one per line"), axis: .vertical)
-                    .lineLimit(2...6)
-                    .font(.body.monospaced())
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    .labelsHidden()
-                    .accessibilityLabel("Peers")
+            Toggle("Secure mode", isOn: $draft.easyTierSecureMode)
+            secretField(
+                String(localized: "Secret"),
+                prompt: draft.easyTierSecureMode
+                    ? String(localized: "Optional (credential mode)")
+                    : String(localized: "Required"))
+            if draft.easyTierSecureMode, hasStoredSecret, draft.secretUpdate == nil {
+                Toggle("Clear saved shared secret", isOn: $draft.clearEasyTierSecret)
             }
         } header: {
             Text("Network")
         } footer: {
+            if draft.easyTierSecureMode {
+                Text(
+                    String(localized: "Leave Secret blank to join in per-device credential mode (no shared network password). Provide your device private key below when required by your network."))
+            } else {
+                Text(
+                    String(localized: "The same name and secret as on your Mac. Turn on Secure mode to join with per-device keys instead of a shared secret."))
+            }
+        }
+        if draft.easyTierSecureMode {
+            Section {
+                LabeledContent {
+                    SecureField(
+                        "Local private key",
+                        text: isLeaving ? .constant("") : $draft.easyTierLocalPrivateKey,
+                        prompt: Text(
+                            hasStoredEasyTierPrivateKey && !draft.clearEasyTierPrivateKey
+                                ? String(localized: "Blank keeps current")
+                                : String(localized: "Optional")))
+                        .font(.body.monospaced())
+                        .multilineTextAlignment(.trailing)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityLabel("Local private key")
+                } label: {
+                    Text("Local private key")
+                }
+                if hasStoredEasyTierPrivateKey, draft.easyTierPrivateKeyUpdate == nil {
+                    Toggle("Clear saved private key", isOn: $draft.clearEasyTierPrivateKey)
+                }
+                OverlayFormField(
+                    title: String(localized: "Local public key"),
+                    prompt: String(localized: "Optional"),
+                    text: $draft.easyTierLocalPublicKey,
+                    isMonospaced: true)
+            } header: {
+                Text("Secure Mode Keys")
+            } footer: {
+                Text(
+                    String(localized: "Heeler stores the local private key in the Keychain. Local public key is optional and derived automatically when omitted."))
+            }
+        }
+        Section {
+            ForEach($draft.peerDrafts) { @Sendable $peer in
+                MainActorContent {
+                    VStack(alignment: .leading) {
+                        OverlayFormField(
+                            title: String(localized: "Peer URI"),
+                            prompt: "tcp://host:11010",
+                            text: $peer.uri,
+                            isMonospaced: true)
+                            .keyboardType(.URL)
+                        if draft.easyTierSecureMode {
+                            OverlayFormField(
+                                title: String(localized: "Peer public key"),
+                                prompt: String(localized: "Optional"),
+                                text: $peer.peerPublicKey,
+                                isMonospaced: true)
+                        }
+                    }
+                }
+            }
+            .onDelete { offsets in
+                draft.peerDrafts.remove(atOffsets: offsets)
+                if draft.peerDrafts.isEmpty {
+                    draft.peerDrafts.append(OverlayNetworkDraft.EasyTierPeerDraft())
+                }
+            }
+            Button {
+                draft.peerDrafts.append(OverlayNetworkDraft.EasyTierPeerDraft())
+            } label: {
+                Label("Add Peer", systemImage: "plus")
+            }
+        } header: {
+            Text("Peers")
+        } footer: {
             if let invalid = draft.invalidPeers.first {
                 Text("“\(invalid)” is not a peer such as tcp://host:11010 or udp://host:11010.")
                     .foregroundStyle(.red)
+            } else if draft.hasPeerPublicKeyWithoutURI {
+                Text("Enter a peer URI for every peer public key.")
+                    .foregroundStyle(.red)
             } else {
                 Text(
-                    String(localized: "The same name and secret as on your Mac. Peers are how the two find each other, such as tcp://public.easytier.top:11010, one per line."))
+                    String(localized: "Peers are how your devices find each other, such as tcp://public.easytier.top:11010. In Secure mode, you can optionally pin each peer's public key."))
             }
         }
         Section {
@@ -446,10 +523,18 @@ struct OverlayNetworkFormView: View {
         guard canSave, let network = draft.makeNetwork(id: editing?.id ?? UUID()) else { return }
         do {
             if editing == nil {
-                try store.add(network, secret: draft.secretUpdate)
+                try store.add(
+                    network,
+                    secret: draft.secretUpdate,
+                    privateKey: draft.easyTierPrivateKeyUpdate)
                 onAdded?(network.id)
             } else {
-                try store.update(network, secret: draft.secretUpdate)
+                try store.update(
+                    network,
+                    secret: draft.secretUpdate,
+                    privateKey: draft.easyTierPrivateKeyUpdate,
+                    clearSecret: draft.easyTierSecureMode && draft.clearEasyTierSecret,
+                    clearPrivateKey: !draft.easyTierSecureMode || draft.clearEasyTierPrivateKey)
             }
         } catch {
             saveError = (error as? OverlayNetworkStoreError)?.message

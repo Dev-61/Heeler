@@ -496,7 +496,7 @@ struct OverlayNetworkDetailView: View {
                 Text(
                     String(localized: "Install Tailscale on your Mac and sign in with the same account. It appears here, ready to add as a Host."))
             }
-        case .easytier(let networkName, _, _, _):
+        case .easytier(let networkName, _, _, _, _, _, _):
             ContentUnavailableView {
                 Label("No Peers Yet", systemImage: OverlayKind.glyphSymbol)
             } description: {
