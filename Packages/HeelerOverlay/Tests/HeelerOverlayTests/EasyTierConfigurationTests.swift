@@ -83,76 +83,11 @@ func networkNameIsRequired() {
     }
 }
 
-@Test("a network secret is required when secure mode is off")
+@Test("a network secret is required")
 func networkSecretIsRequired() {
     #expect(throws: OverlayError.invalidConfiguration("EasyTier needs a network secret.")) {
         try EasyTierTOML.render(configuration(networkSecret: ""))
     }
-}
-
-@Test("secure mode credential config omits network_secret and renders secure_mode and peer_public_key")
-func secureModeCredentialTOML() throws {
-    let config = EasyTierConfiguration(
-        networkName: " ly ",
-        networkSecret: nil,
-        peerConfigs: [
-            EasyTierPeer(uri: "tcp://1.2.3.4:11010", peerPublicKey: " PEER_PUB_KEY "),
-            EasyTierPeer(uri: "udp://5.6.7.8:11010", peerPublicKey: "  "),
-        ],
-        hostname: "iphone",
-        ipv4: nil,
-        secureMode: EasyTierSecureMode(
-            enabled: true,
-            localPrivateKey: "LOCAL_PRIV_KEY",
-            localPublicKey: "LOCAL_PUB_KEY"
-        ),
-        instanceKey: "secure-cred"
-    )
-    let toml = try EasyTierTOML.render(config)
-    #expect(!toml.contains("network_secret"))
-    #expect(toml == """
-    instance_name = "heeler"
-    hostname = "iphone"
-    dhcp = true
-    listeners = []
-
-    [network_identity]
-    network_name = "ly"
-
-    [secure_mode]
-    enabled = true
-    local_private_key = "LOCAL_PRIV_KEY"
-    local_public_key = "LOCAL_PUB_KEY"
-
-    [[peer]]
-    uri = "tcp://1.2.3.4:11010"
-    peer_public_key = "PEER_PUB_KEY"
-
-    [[peer]]
-    uri = "udp://5.6.7.8:11010"
-
-    [flags]
-    no_tun = true
-    disable_relay_data = true
-    relay_network_whitelist = ""
-    private_mode = true
-
-    """)
-}
-
-@Test("secure mode with a shared secret keeps network_secret")
-func secureModeWithSharedSecretKeepsSecret() throws {
-    let config = EasyTierConfiguration(
-        networkName: "ly",
-        networkSecret: "shared-secret",
-        peerConfigs: [EasyTierPeer(uri: "tcp://1.2.3.4:11010")],
-        hostname: "iphone",
-        secureMode: EasyTierSecureMode(enabled: true),
-        instanceKey: "secure-shared"
-    )
-    let toml = try EasyTierTOML.render(config)
-    #expect(toml.contains(#"network_secret = "shared-secret""#))
-    #expect(toml.contains("[secure_mode]\nenabled = true"))
 }
 
 @Test("at least one peer is required")

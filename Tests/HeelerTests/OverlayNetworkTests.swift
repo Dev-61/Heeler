@@ -1175,73 +1175,6 @@ struct OverlayNetworkRuntimeTests {
         #expect(factory.built.isEmpty)
     }
 
-    @MainActor
-    @Test func easyTierSecureModeCredentialBuildsWithoutSharedSecretAndStoresPrivateKey() async throws {
-        var draft = OverlayNetworkDraft()
-        draft.kind = .easytier
-        draft.name = "LY"
-        draft.networkName = " ly "
-        draft.easyTierSecureMode = true
-        draft.easyTierLocalPrivateKey = "LOCAL_PRIV_KEY"
-        draft.easyTierLocalPublicKey = "LOCAL_PUB_KEY"
-        draft.peerDrafts = [
-            .init(uri: "tcp://1.2.3.4:11010", peerPublicKey: "PEER_PUB_KEY"),
-            .init(uri: "udp://5.6.7.8:11010", peerPublicKey: ""),
-        ]
-        #expect(draft.isValid)
-        #expect(draft.canSave(hasStoredSecret: false))
-
-        let network = try #require(draft.makeNetwork())
-        let encoded = try JSONEncoder().encode(network)
-        let decoded = try JSONDecoder().decode(OverlayNetwork.self, from: encoded)
-        #expect(decoded == network)
-
-        let secrets = VolatileSecretStore()
-        let factory = FakeNodeFactory()
-        let runtime = OverlayNetworkRuntime(
-            secrets: secrets, stateRoot: temporaryStateRoot(), makeNode: factory.make)
-        let store = OverlayNetworkStore(defaults: UserDefaults(), secrets: secrets, runtime: runtime)
-        try store.add(network, secret: draft.secretUpdate, privateKey: draft.easyTierPrivateKeyUpdate)
-        #expect(!store.hasSecret(for: network))
-        #expect(store.hasEasyTierPrivateKey(for: network))
-
-        try await runtime.start(networkID: network.id, timeout: .seconds(1))
-        let node = try #require(factory.built.first)
-        #expect(
-            node.spec == .easytier(
-                EasyTierConfiguration(
-                    networkName: "ly",
-                    networkSecret: nil,
-                    peerConfigs: [
-                        EasyTierPeer(uri: "tcp://1.2.3.4:11010", peerPublicKey: "PEER_PUB_KEY"),
-                        EasyTierPeer(uri: "udp://5.6.7.8:11010", peerPublicKey: nil),
-                    ],
-                    hostname: OverlayNetworkDraft.defaultHostname,
-                    ipv4: nil,
-                    secureMode: EasyTierSecureMode(
-                        enabled: true,
-                        localPrivateKey: "LOCAL_PRIV_KEY",
-                        localPublicKey: "LOCAL_PUB_KEY"),
-                    instanceKey: network.id.uuidString)))
-
-        try store.remove(network.id)
-        #expect(!store.hasEasyTierPrivateKey(for: network))
-    }
-
-    @Test func easyTierPeerPublicKeyWithoutURIIsInvalid() {
-        var draft = OverlayNetworkDraft()
-        draft.kind = .easytier
-        draft.networkName = "ly"
-        draft.easyTierSecureMode = true
-        draft.peerDrafts = [
-            .init(uri: "tcp://1.2.3.4:11010", peerPublicKey: "KEY_1"),
-            .init(uri: "", peerPublicKey: "ORPHAN_KEY"),
-        ]
-        #expect(draft.hasPeerPublicKeyWithoutURI)
-        #expect(!draft.isValid)
-        #expect(!draft.canSave(hasStoredSecret: false))
-    }
-
     @Test func zeroTierIdentityIsReadAndAGeneratedOneIsSaved() async throws {
         let secrets = VolatileSecretStore()
         let factory = FakeNodeFactory()
@@ -2002,7 +1935,7 @@ struct OverlayNetworkSettingsCodingTests {
         #expect(draft.isValid && draft.ipv4IsHostPrefix)
         draft.ipv4 = "10.144.144.7/24"
         #expect(!draft.ipv4IsHostPrefix)
-        guard case .easytier(_, _, _, let ipv4, _, _, _) = draft.makeNetwork()?.settings else {
+        guard case .easytier(_, _, _, let ipv4) = draft.makeNetwork()?.settings else {
             Issue.record("Expected an EasyTier network")
             return
         }
@@ -2057,7 +1990,7 @@ struct OverlayNetworkRuntimeConfigurationTests {
             Issue.record("Expected an EasyTier node")
             return
         }
-        guard case .manual(_, _, _, let ipv4, _) = configuration.source else {
+        guard case .manual(_, _, _, let ipv4) = configuration.source else {
             Issue.record("Expected a manual EasyTier network")
             return
         }

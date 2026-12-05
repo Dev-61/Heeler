@@ -220,64 +220,31 @@ final class OverlayNetworkStore {
         networks.first { $0.id == id }
     }
 
-    /// Adds a network, storing `secret` (and optional EasyTier `privateKey`)
-    /// when its kind has one and it is given.
-    func add(
-        _ network: OverlayNetwork,
-        secret: String? = nil,
-        privateKey: String? = nil
-    ) throws {
+    /// Adds a network, storing `secret` when its kind has one and it is given.
+    func add(_ network: OverlayNetwork, secret: String? = nil) throws {
         try ensureCatalogIsWritable()
         try applySecret(secret, to: network)
-        try applyPrivateKey(privateKey, to: network)
         networks.append(network)
         entries.append(.known(network))
         try persist()
     }
 
-    /// Replaces the network with the same id. `secret` / `privateKey` nil keeps
-    /// the stored one unless `clearSecret` / `clearPrivateKey` is true.
-    func update(
-        _ network: OverlayNetwork,
-        secret: String? = nil,
-        privateKey: String? = nil,
-        clearSecret: Bool = false,
-        clearPrivateKey: Bool = false
-    ) throws {
+    /// Replaces the network with the same id. `secret` nil keeps the stored
+    /// one, so editing a name never requires re-entering a key.
+    func update(_ network: OverlayNetwork, secret: String? = nil) throws {
         try ensureCatalogIsWritable()
         guard let index = networks.firstIndex(where: { $0.id == network.id }) else {
             throw OverlayNetworkStoreError.unknownNetwork
         }
         let previous = networks[index]
         let settingsChanged = previous.settings != network.settings
-        var secretChanged = false
-        if clearSecret, secret == nil, let account = OverlaySecretAccount.secret(for: network) {
-            if ((try? secrets.read(account: account)) ?? nil)?.isEmpty == false {
-                try secrets.removeSecret(account: account)
-                secretChanged = true
-            }
-        } else {
-            secretChanged = try applySecret(secret, to: network)
-        }
-        if clearPrivateKey, privateKey == nil, let account = OverlaySecretAccount.easyTierPrivateKey(for: network) {
-            if ((try? secrets.read(account: account)) ?? nil)?.isEmpty == false {
-                try secrets.removeSecret(account: account)
-                secretChanged = true
-            }
-        } else if try applyPrivateKey(privateKey, to: network) {
-            secretChanged = true
-        }
+        let secretChanged = try applySecret(secret, to: network)
         // Switching an EasyTier network's source moves its secret to another
         // account; the old one must not linger in the Keychain.
         if let oldAccount = OverlaySecretAccount.secret(for: previous),
             oldAccount != OverlaySecretAccount.secret(for: network)
         {
             try secrets.removeSecret(account: oldAccount)
-        }
-        if let oldPrivateKeyAccount = OverlaySecretAccount.easyTierPrivateKey(for: previous),
-            oldPrivateKeyAccount != OverlaySecretAccount.easyTierPrivateKey(for: network)
-        {
-            try secrets.removeSecret(account: oldPrivateKeyAccount)
         }
         if settingsChanged || secretChanged {
             cancelConnect(network.id)
@@ -315,9 +282,6 @@ final class OverlayNetworkStore {
         let removed = networks[index]
         if let account = OverlaySecretAccount.secret(for: removed) {
             try secrets.removeSecret(account: account)
-        }
-        if let privateKeyAccount = OverlaySecretAccount.easyTierPrivateKey(for: removed) {
-            try secrets.removeSecret(account: privateKeyAccount)
         }
         cancelConnect(id)
         setKnownTailscaleLogin(id, known: false)
@@ -365,12 +329,6 @@ final class OverlayNetworkStore {
     /// Whether a typed secret (auth key, network secret) is stored.
     func hasSecret(for network: OverlayNetwork) -> Bool {
         guard let account = OverlaySecretAccount.secret(for: network) else { return false }
-        return ((try? secrets.read(account: account)) ?? nil).map { !$0.isEmpty } ?? false
-    }
-
-    /// Whether an EasyTier secure-mode local private key is stored.
-    func hasEasyTierPrivateKey(for network: OverlayNetwork) -> Bool {
-        guard let account = OverlaySecretAccount.easyTierPrivateKey(for: network) else { return false }
         return ((try? secrets.read(account: account)) ?? nil).map { !$0.isEmpty } ?? false
     }
 
@@ -751,18 +709,6 @@ final class OverlayNetworkStore {
             return false
         }
         let data = Data(secret.utf8)
-        guard (try? secrets.read(account: account)) != data else { return false }
-        try secrets.write(data, account: account)
-        return true
-    }
-
-    /// Writes a new EasyTier secure-mode private key; returns whether it changed.
-    @discardableResult
-    private func applyPrivateKey(_ privateKey: String?, to network: OverlayNetwork) throws -> Bool {
-        guard let account = OverlaySecretAccount.easyTierPrivateKey(for: network), let privateKey else {
-            return false
-        }
-        let data = Data(privateKey.utf8)
         guard (try? secrets.read(account: account)) != data else { return false }
         try secrets.write(data, account: account)
         return true

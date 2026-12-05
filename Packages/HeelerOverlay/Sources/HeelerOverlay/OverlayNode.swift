@@ -268,42 +268,11 @@ public enum ZeroTierIdentity {
     }
 }
 
-/// One EasyTier peer URI with an optional Base64 public key for secure mode.
-public struct EasyTierPeer: Sendable, Equatable, Hashable, Codable {
-    public var uri: String
-    public var peerPublicKey: String?
-
-    public init(uri: String, peerPublicKey: String? = nil) {
-        self.uri = uri
-        self.peerPublicKey = peerPublicKey
-    }
-}
-
-/// EasyTier `[secure_mode]` settings. When `enabled` is true and `networkSecret`
-/// is omitted, EasyTier authenticates in per-device credential mode.
-public struct EasyTierSecureMode: Sendable, Equatable, Hashable {
-    public var enabled: Bool
-    public var localPrivateKey: String?
-    public var localPublicKey: String?
-
-    public init(enabled: Bool = false, localPrivateKey: String? = nil, localPublicKey: String? = nil) {
-        self.enabled = enabled
-        self.localPrivateKey = localPrivateKey
-        self.localPublicKey = localPublicKey
-    }
-}
-
 public struct EasyTierConfiguration: Sendable, Equatable {
     /// Where the network definition comes from.
     public enum Source: Sendable, Equatable {
         /// The app holds the whole definition.
-        case manual(
-            networkName: String,
-            networkSecret: String?,
-            peers: [EasyTierPeer],
-            ipv4: String?,
-            secureMode: EasyTierSecureMode? = nil
-        )
+        case manual(networkName: String, networkSecret: String, peers: [String], ipv4: String?)
         /// An EasyTier config server (`easytier-core --config-server`) pushes
         /// the network; the app only identifies the device to it.
         case configServer(EasyTierConfigServer)
@@ -325,7 +294,8 @@ public struct EasyTierConfiguration: Sendable, Equatable {
         self.instanceKey = instanceKey
     }
 
-    /// A manual network with plain peer URIs and a shared network secret.
+    /// A manual network. `ipv4` is a fixed virtual address in CIDR form
+    /// (`10.144.144.7/24`); nil asks the network's DHCP for one.
     public init(
         networkName: String,
         networkSecret: String,
@@ -335,33 +305,7 @@ public struct EasyTierConfiguration: Sendable, Equatable {
         instanceKey: String
     ) {
         self.init(
-            source: .manual(
-                networkName: networkName,
-                networkSecret: networkSecret,
-                peers: peers.map { EasyTierPeer(uri: $0) },
-                ipv4: ipv4,
-                secureMode: nil),
-            hostname: hostname, instanceKey: instanceKey)
-    }
-
-    /// A manual network supporting EasyTier secure mode, per-device credentials
-    /// (optional `networkSecret`), and per-peer public keys.
-    public init(
-        networkName: String,
-        networkSecret: String?,
-        peerConfigs: [EasyTierPeer],
-        hostname: String,
-        ipv4: String? = nil,
-        secureMode: EasyTierSecureMode? = nil,
-        instanceKey: String
-    ) {
-        self.init(
-            source: .manual(
-                networkName: networkName,
-                networkSecret: networkSecret,
-                peers: peerConfigs,
-                ipv4: ipv4,
-                secureMode: secureMode),
+            source: .manual(networkName: networkName, networkSecret: networkSecret, peers: peers, ipv4: ipv4),
             hostname: hostname, instanceKey: instanceKey)
     }
 }

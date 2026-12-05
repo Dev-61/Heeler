@@ -52,34 +52,6 @@ struct OverlayNetworkDraft: Equatable, Sendable {
         }
     }
 
-    /// One EasyTier peer row: a peer URI and an optional Base64 public key
-    /// used when EasyTier secure mode is enabled.
-    struct EasyTierPeerDraft: Identifiable, Equatable, Sendable {
-        let id: UUID
-        var uri: String
-        var peerPublicKey: String
-
-        init(id: UUID = UUID(), uri: String = "", peerPublicKey: String = "") {
-            self.id = id
-            self.uri = uri
-            self.peerPublicKey = peerPublicKey
-        }
-
-        var isBlank: Bool {
-            uri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && peerPublicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-
-        var trimmedURI: String {
-            uri.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        var trimmedPublicKey: String? {
-            let trimmed = peerPublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }
-    }
-
     var name = ""
     var kind: OverlayKind = .tailscale
     /// Tailscale and EasyTier: this device's machine name on the network.
@@ -95,32 +67,8 @@ struct OverlayNetworkDraft: Equatable, Sendable {
     var planet: Data?
     /// EasyTier.
     var networkName = ""
-    /// EasyTier peer rows (URI + optional peer_public_key).
-    var peerDrafts: [EasyTierPeerDraft] = [EasyTierPeerDraft()]
-    /// Backwards-compatible multi-line/comma-separated view of peer URIs.
-    var peers: String {
-        get { peerDrafts.map(\.uri).filter { !$0.isEmpty }.joined(separator: "\n") }
-        set {
-            let parsed = newValue
-                .split(whereSeparator: { $0 == "\n" || $0 == "," })
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            peerDrafts = parsed.isEmpty
-                ? [EasyTierPeerDraft()]
-                : parsed.map { EasyTierPeerDraft(uri: $0) }
-        }
-    }
-    /// EasyTier secure mode (`[secure_mode] enabled = true`).
-    var easyTierSecureMode = false
-    /// EasyTier secure mode local private key (blank keeps stored key on edit).
-    var easyTierLocalPrivateKey = ""
-    /// EasyTier secure mode optional local public key.
-    var easyTierLocalPublicKey = ""
-    /// When editing an EasyTier network in secure mode, removes any stored
-    /// shared `network_secret` so EasyTier authenticates in credential mode.
-    var clearEasyTierSecret = false
-    /// When editing an EasyTier network, removes any stored local private key.
-    var clearEasyTierPrivateKey = false
+    /// EasyTier peer URIs, one per line or comma-separated.
+    var peers = ""
     /// EasyTier fixed address in CIDR form; blank asks the network's DHCP.
     var ipv4 = ""
     /// The kind's typed secret. Blank keeps the stored one when editing.
@@ -155,17 +103,11 @@ struct OverlayNetworkDraft: Equatable, Sendable {
             self.networkID = networkID
             self.moons = moons.map(MoonDraft.init(moon:))
             self.planet = planet
-        case .easytier(let networkName, let peers, let hostname, let ipv4, let secureMode, let localPublicKey, let peerPublicKeys):
+        case .easytier(let networkName, let peers, let hostname, let ipv4):
             self.networkName = networkName
-            self.peerDrafts = peers.isEmpty
-                ? [EasyTierPeerDraft()]
-                : peers.map { uri in
-                    EasyTierPeerDraft(uri: uri, peerPublicKey: peerPublicKeys[uri] ?? "")
-                }
+            self.peers = peers.joined(separator: "\n")
             self.hostname = hostname
             self.ipv4 = ipv4 ?? ""
-            self.easyTierSecureMode = secureMode
-            self.easyTierLocalPublicKey = localPublicKey ?? ""
             savedEasyTierSource = .manual
         case .easytierConfigServer(let server, let machineID, let hostname, let requireEncryption):
             easyTierSource = .configServer
@@ -200,24 +142,9 @@ struct OverlayNetworkDraft: Equatable, Sendable {
     }
 
     var peerList: [String] {
-        peerDrafts
-            .map(\.trimmedURI)
+        peers.split(whereSeparator: { $0 == "\n" || $0 == "," })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-    }
-
-    /// Peers with a public key filled in but no URI.
-    var hasPeerPublicKeyWithoutURI: Bool {
-        peerDrafts.contains { $0.trimmedURI.isEmpty && $0.trimmedPublicKey != nil }
-    }
-
-    var peerPublicKeyMap: [String: String] {
-        var result: [String: String] = [:]
-        for draft in peerDrafts {
-            let uri = draft.trimmedURI
-            guard !uri.isEmpty, let key = draft.trimmedPublicKey else { continue }
-            result[uri] = key
-        }
-        return result
     }
 
     /// nil for a blank field; also nil for anything but an https URL with a
@@ -293,9 +220,8 @@ struct OverlayNetworkDraft: Equatable, Sendable {
             return hostnameIsSet && configServerURL != nil
         case .easytier:
             return hostnameIsSet
-                && !networkName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !networkName.trimmingCharacters(in: .whitespaces).isEmpty
                 && !peerList.isEmpty
-                && !hasPeerPublicKeyWithoutURI
                 && invalidPeers.isEmpty
                 && ipv4IsValid
         case .tailcat:
@@ -314,10 +240,6 @@ struct OverlayNetworkDraft: Equatable, Sendable {
         guard isValid else { return false }
         if kind == .tailcat {
             return secretUpdate == nil ? hasStoredSecret : tailcatAddressInfo != nil
-        }
-        if kind == .easytier, easyTierSource == .manual, easyTierSecureMode {
-            // Secure mode allows credential-only join without a shared network secret.
-            return true
         }
         guard kind == .easytier, secretUpdate == nil else { return true }
         // A stored secret of the other source is not this source's secret.
@@ -340,18 +262,10 @@ struct OverlayNetworkDraft: Equatable, Sendable {
                 switch easyTierSource {
                 case .manual:
                     .easytier(
-                        networkName: networkName.trimmingCharacters(in: .whitespacesAndNewlines),
+                        networkName: networkName.trimmingCharacters(in: .whitespaces),
                         peers: peerList,
                         hostname: hostname,
-                        ipv4: ipv4Value,
-                        secureMode: easyTierSecureMode,
-                        localPublicKey: easyTierSecureMode
-                            ? {
-                                let trimmed = easyTierLocalPublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                                return trimmed.isEmpty ? nil : trimmed
-                            }()
-                            : nil,
-                        peerPublicKeys: easyTierSecureMode ? peerPublicKeyMap : [:])
+                        ipv4: ipv4Value)
                 case .configServer:
                     .easytierConfigServer(
                         server: configServerURL.flatMap(OverlayNetwork.easyTierConfigServerOrigin)
@@ -365,14 +279,6 @@ struct OverlayNetworkDraft: Equatable, Sendable {
             }
         return OverlayNetwork(
             id: id, name: name.trimmingCharacters(in: .whitespaces), settings: settings)
-    }
-
-    /// What to hand the store as the EasyTier secure-mode local private key:
-    /// new text, or nil to keep.
-    var easyTierPrivateKeyUpdate: String? {
-        guard kind == .easytier, easyTierSource == .manual, easyTierSecureMode else { return nil }
-        let trimmed = easyTierLocalPrivateKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// What to hand the store as the secret: new text, or nil to keep.
