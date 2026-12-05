@@ -1,4 +1,5 @@
 import { expireLimitWindows } from "./codex-limits.js";
+import { tokenUsageFromGptLoad } from "./gptload-usage.js";
 import { pricingVersion } from "./pricing.js";
 
 export const zeroTokens = () => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0, total: 0 });
@@ -93,7 +94,14 @@ export function reportFromSnapshot(snapshot, timeZone, refreshing, now = Date.no
   const today = dayInZone(now);
   const dates = Array.from({ length: 30 }, (_, index) => new Date(Date.parse(today + "T12:00:00Z") - (29 - index) * 86_400_000).toISOString().slice(0, 10));
   const errors = snapshot?.errors || {};
-  const usage = (buckets, error) => error ? { state: "error", reason: error } : tokenUsage(buckets, dates, dayInZone);
+  const gptLoadPrograms = snapshot?.gptload?.programs || null;
+  const usage = (buckets, error, program = null, isDefaultAccount = true) => {
+    if (error) return { state: "error", reason: error };
+    if (gptLoadPrograms && program && Object.hasOwn(gptLoadPrograms, program)) {
+      return isDefaultAccount ? tokenUsageFromGptLoad(gptLoadPrograms[program], dates, dayInZone) : { state: "noData" };
+    }
+    return tokenUsage(buckets, dates, dayInZone);
+  };
   // Without a reading, limits are not read yet while a run will read them;
   // with no run (failures paused it, or none could start) that read failed.
   const limits = reading => expireLimitWindows(reading
@@ -115,11 +123,11 @@ export function reportFromSnapshot(snapshot, timeZone, refreshing, now = Date.no
   // The program's error covers the Accounts its snapshot counted (before
   // Accounts, the Default one); an Account added since is not counted yet.
   const countedBefore = Array.isArray(snapshot?.countedAccounts) ? snapshot.countedAccounts : ["default"];
-  const claude = { program: "claude", tokenUsage: usage([...counted.values()].flat(), errors.claude),
+  const claude = { program: "claude", tokenUsage: usage([...counted.values()].flat(), errors.claude, "claude", true),
     usageLimits: claudeLimitsOf(snapshot?.usageLimits?.claude),
     accounts: accounts.map(({ id, isDefault, name, directory, state }) => state !== "ok" ? { id, isDefault, name, directory, state } : {
       id, isDefault, name, directory, state,
-      tokenUsage: usage(counted.get(id), errors[`claude:${id}`] ?? (countedBefore.includes(id) ? errors.claude : undefined)),
+      tokenUsage: usage(counted.get(id), errors[`claude:${id}`] ?? (countedBefore.includes(id) ? errors.claude : undefined), "claude", isDefault),
       usageLimits: claudeLimitsOf(snapshot?.usageLimits?.claudeAccounts?.[id] ?? (isDefault ? snapshot?.usageLimits?.claude : undefined)),
     }),
     accountSuggestions: suggestions };
@@ -128,22 +136,22 @@ export function reportFromSnapshot(snapshot, timeZone, refreshing, now = Date.no
   // snapshot counted.
   const codexBefore = Array.isArray(snapshot?.countedCodexAccounts) ? snapshot.countedCodexAccounts : ["default"];
   const codexReading = snapshot?.usageLimits?.codex;
-  const codex = { program: "codex", tokenUsage: usage([...codexCounted.values()].flat(), errors.codex), usageLimits: codexLimitsOf(codexReading),
+  const codex = { program: "codex", tokenUsage: usage([...codexCounted.values()].flat(), errors.codex, "codex", true), usageLimits: codexLimitsOf(codexReading),
     ...(others.codex ? {
       accounts: codexAccounts.map(({ id, isDefault, name, directory, state }) => state !== "ok" ? { id, isDefault, name, directory, state } : {
         id, isDefault, name, directory, state,
-        tokenUsage: usage(codexCounted.get(id), errors[`codex:${id}`] ?? (codexBefore.includes(id) ? errors.codex : undefined)),
+        tokenUsage: usage(codexCounted.get(id), errors[`codex:${id}`] ?? (codexBefore.includes(id) ? errors.codex : undefined), "codex", isDefault),
         usageLimits: codexLimitsOf(isDefault ? codexReading : snapshot?.usageLimits?.codexAccounts?.[id]),
       }),
       accountSuggestions: others.codex.suggestions ?? [],
     } : {}) };
   const agyBefore = Array.isArray(snapshot?.countedAgyAccounts) ? snapshot.countedAgyAccounts : ["default"];
   const agyReading = snapshot?.usageLimits?.agy;
-  const agy = { program: "agy", tokenUsage: usage([...agyCounted.values()].flat(), errors.agy), usageLimits: agyLimitsOf(agyReading),
+  const agy = { program: "agy", tokenUsage: usage([...agyCounted.values()].flat(), errors.agy, "agy", true), usageLimits: agyLimitsOf(agyReading),
     ...(others.agy ? {
       accounts: agyAccounts.map(({ id, isDefault, name, directory, state }) => state !== "ok" ? { id, isDefault, name, directory, state } : {
         id, isDefault, name, directory, state,
-        tokenUsage: usage(agyCounted.get(id), errors[`agy:${id}`] ?? (agyBefore.includes(id) ? errors.agy : undefined)),
+        tokenUsage: usage(agyCounted.get(id), errors[`agy:${id}`] ?? (agyBefore.includes(id) ? errors.agy : undefined), "agy", isDefault),
         usageLimits: agyLimitsOf(agyReading, isDefault),
       }),
       accountSuggestions: others.agy.suggestions ?? [],

@@ -7,6 +7,7 @@ import { readUsageRuntime } from "./runtime-record.js";
 import { programAccounts, readAccountFile } from "./accounts.js";
 import { accountSuggestions } from "./account-suggestions.js";
 import { agentDirectories } from "./agent-directories.js";
+import { readGptLoadConfig } from "./gptload-usage.js";
 import { ACCOUNT_PROGRAMS } from "./programs.js";
 
 const sameAccounts = (before, now) => Array.isArray(before) && before.length === now.length && now.every(id => before.includes(id));
@@ -74,7 +75,9 @@ export function usageReport({ timeZone, claudeLimits, codexLimits = true, agyLim
   const accountsChanged = !sameAccounts(snapshot?.countedAccounts, counted)
     || !sameAccounts(snapshot?.countedCodexAccounts ?? ["default"], codexCounted)
     || !sameAccounts(snapshot?.countedAgyAccounts ?? ["default"], agyCounted);
-  const stale = !snapshot?.complete || !checkpointCurrent(snapshot?.checkpoint) || accountsChanged
+  const gptLoadActive = Boolean(readGptLoadConfig(accountDirectory, runtime));
+  const gptLoadChanged = gptLoadActive !== Boolean(snapshot?.gptload);
+  const stale = !snapshot?.complete || !checkpointCurrent(snapshot?.checkpoint) || accountsChanged || gptLoadChanged
     || snapshot?.breakdownsVersion !== 1 || !(Date.now() - Date.parse(snapshot.generatedAt) <= 60_000);
   let refreshing = false;
   let startFailed = false;

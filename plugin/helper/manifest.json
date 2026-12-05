@@ -139,11 +139,15 @@
     },
     {
       "path": "shared/usage/buckets.js",
-      "sha256": "4e5b9ea8fdf5730d988d10e935948a9ffd4e67974396bef2c731b999dd050d00"
+      "sha256": "c67a131d948a02558d0490b67f595c8591e716fc56ea9b1a85bc6d8d196095e2"
     },
     {
       "path": "shared/usage/cache.js",
       "sha256": "8cd8c169dfed6cdc505a87e1f050a1e6252c4e7f20437f7d4f27416b7fd934aa"
+    },
+    {
+      "path": "shared/usage/ccdt-limits.js",
+      "sha256": "f057f0256250808bbb25ed29f316a4af86db8559277fcbffa709ae45b553da53"
     },
     {
       "path": "shared/usage/checkpoint.js",
@@ -168,6 +172,10 @@
     {
       "path": "shared/usage/codex-scanner.js",
       "sha256": "e00e6eb7565d4b5fd6faf5c670c2531e3684a7a7e920101ca03b8c9c3ded0cab"
+    },
+    {
+      "path": "shared/usage/gptload-usage.js",
+      "sha256": "a9fc813c2205e27fccaf629dc61c5fa5a038059778a0808706df1790716a39d6"
     },
     {
       "path": "shared/usage/json-lines.js",
@@ -199,7 +207,7 @@
     },
     {
       "path": "shared/usage/query.js",
-      "sha256": "75e42952be87078e4c0cffffadf844fad27a97e4c63c8c670793b68f960c7559"
+      "sha256": "73e5ba30f18f9f8497583738e3cd4006e655d7a3de99cd3d6c441bbc3f8129f4"
     },
     {
       "path": "shared/usage/runtime-record.js",
@@ -207,7 +215,7 @@
     },
     {
       "path": "shared/usage/worker.js",
-      "sha256": "aface49e6fd0e220509f3ebbd0ecd5f601ad6ca319faf65a69bfa615cf1ffee5"
+      "sha256": "c5a2f4a0e567b0ef2ad77d0785f2d3e07a11c7c874221080188d1a2bce663e17"
     },
     {
       "path": "tmux/client.js",

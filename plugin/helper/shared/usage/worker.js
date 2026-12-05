@@ -14,6 +14,8 @@ import { readCodexLimits, codexRolloutLimits, codexLimitsWithFallback, codexAcco
 import { readClaudeLimits, cacheClaudeLimits, claudeVersion, accountRuntime, claudeLimitsEntries, nextClaudeRead } from "./claude-limits.js";
 import { agyFiles, agyDirectories, consumeAgyLine } from "./agy-scanner.js";
 import { readAgyLimits, cacheAgyLimits, agyVersion, nextAgyRead } from "./agy-limits.js";
+import { readCcdtLimits } from "./ccdt-limits.js";
+import { readGptLoadConfig, fetchGptLoadSnapshot } from "./gptload-usage.js";
 import { readClaudeAccounts, readProgramAccounts } from "./accounts.js";
 import { homeCandidates } from "./account-suggestions.js";
 
@@ -92,6 +94,8 @@ export async function runUsageWorker({ readClaudeLimitsElsewhere = null, readAgy
     const previousSnapshot = readJSON(join(directory, "buckets.json"));
     const limits = readJSON(join(directory, "limits.json")) || {};
     const maintainHeartbeat = () => { if (Date.now() - lock.heartbeat >= 1000) heartbeat(); };
+    const gptLoadConfig = readGptLoadConfig(values.accounts ?? values.config, runtime);
+    let gptLoadSnapshot = null;
     const previous = await loadCheckpoint(directory, previousSnapshot, maintainHeartbeat);
     const accounts = readClaudeAccounts(values.accounts ?? values.config, runtime).filter(account => account.state === "ok");
     const counted = new Set(accounts.map(account => account.id));
@@ -131,6 +135,21 @@ export async function runUsageWorker({ readClaudeLimitsElsewhere = null, readAgy
     const codexReason = "Could not read the Codex Transcripts.";
     const agyReason = "Could not read the Antigravity Transcripts.";
     let olderTranscripts = false;
+    if (gptLoadConfig) {
+      try {
+        gptLoadSnapshot = await fetchGptLoadSnapshot(gptLoadConfig, now);
+      } catch {
+        if (previousSnapshot?.gptload) {
+          gptLoadSnapshot = previousSnapshot.gptload;
+        } else {
+          const msg = "Could not read usage from gpt-load.";
+          errors.claude = msg;
+          errors.codex = msg;
+          errors.agy = msg;
+        }
+      }
+      heartbeat();
+    } else {
     // One unreadable entry is skipped and counted; only a root that cannot be
     // listed hides its Account or program. Neither makes its known files look deleted.
     // Codex's and Antigravity's Default Accounts keep their files unmarked.
@@ -159,6 +178,7 @@ export async function runUsageWorker({ readClaudeLimitsElsewhere = null, readAgy
     if (accounts.every(({ id }) => failedSources.has(`claude:${id}`))) errors.claude = claudeReason;
     if (codexAccounts.every(({ id }) => failedSources.has(`codex:${id}`))) errors.codex = codexReason;
     if (agyAccounts.every(({ id }) => failedSources.has(`agy:${id}`))) errors.agy = agyReason;
+    }
     const unlisted = (path, state) => failedSources.has(`${state.program}:${state.account ?? "default"}`)
       || unlistedPaths.some(unlisted => path === unlisted || path.startsWith(unlisted + sep));
     // A Transcript stays with the Account whose kept state holds it while that
@@ -192,6 +212,7 @@ export async function runUsageWorker({ readClaudeLimitsElsewhere = null, readAgy
       // Commit parser progress even when a rebuild is still resolving a burst.
       // The query keeps the old aggregates; the next worker resumes the new log.
       const progress = { ...scan, pricingVersion, breakdownsVersion: 1, buckets: [...buckets.values()], errors, claudeCandidates, codexCandidates, agyCandidates,
+        ...(gptLoadSnapshot ? { gptload: gptLoadSnapshot } : {}),
         // Each program's reading stays its Default Account's, for apps that ignore Accounts.
         limitsVersion: 1, usageLimits: { codex: limits.codex?.report, claude: limits.claude.default?.report, agy: limits.agy?.report,
           claudeAccounts: Object.fromEntries(accounts.map(({ id }) => [id, limits.claude[id]?.report])),
@@ -202,7 +223,7 @@ export async function runUsageWorker({ readClaudeLimitsElsewhere = null, readAgy
         unreadableFiles: unlistedPaths.length + files.filter(file => fileStates[file.logicalPath || file.path]?.unreadable).length,
         // Coverage starts at the earliest record any remaining Transcript holds;
         // one older than the window covers the window's start.
-        coveredSince: Object.values(fileStates).reduce((earliest, file) => Number.isFinite(file.firstAt) && (earliest === null || file.firstAt < earliest)
+        coveredSince: gptLoadSnapshot?.coveredSince ?? Object.values(fileStates).reduce((earliest, file) => Number.isFinite(file.firstAt) && (earliest === null || file.firstAt < earliest)
           ? file.firstAt : earliest, olderTranscripts ? cutoff : null) };
       cacheWrite(() => saveCheckpoint(directory, fileStates, log, preserveSnapshot && !scan.complete
         ? { ...previousSnapshot, complete: false, rebuilding: true, limitsVersion: 1, claudeCandidates, codexCandidates, agyCandidates,
@@ -413,13 +434,24 @@ export async function runUsageWorker({ readClaudeLimitsElsewhere = null, readAgy
       if (Number.isFinite(entry?.nextAllowedAt) && Date.now() < entry.nextAllowedAt) continue;
       limits.claude[account.id] = { ...entry, nextAllowedAt: Date.now() + 60_000 };
       writeJSON(join(directory, "limits.json"), limits);
-      if (version === undefined) {
-        version = await claudeVersion(runtime, directory, limits.claudeVersion);
-        limits.claudeVersion = version ?? undefined;
+      let reading = null;
+      if (account.isDefault && gptLoadConfig?.preferCcdtLimits) {
+        const ccdtReading = await readCcdtLimits(runtime, directory);
+        if (ccdtReading.state === "ok") reading = ccdtReading;
       }
-      const elsewhere = readClaudeLimitsElsewhere ? await readClaudeLimitsElsewhere(runtime, directory, version?.version, {
-        account, wait: async () => { await sleep(100); maintainHeartbeat(); } }) : null;
-      const reading = elsewhere ?? await readClaudeLimits(accountRuntime(runtime, account), directory, version?.version);
+      if (!reading) {
+        if (version === undefined) {
+          version = await claudeVersion(runtime, directory, limits.claudeVersion);
+          limits.claudeVersion = version ?? undefined;
+        }
+        const elsewhere = readClaudeLimitsElsewhere ? await readClaudeLimitsElsewhere(runtime, directory, version?.version, {
+          account, wait: async () => { await sleep(100); maintainHeartbeat(); } }) : null;
+        reading = elsewhere ?? await readClaudeLimits(accountRuntime(runtime, account), directory, version?.version);
+        if (account.isDefault && reading.state !== "ok" && !gptLoadConfig?.preferCcdtLimits) {
+          const ccdtReading = await readCcdtLimits(runtime, directory);
+          if (ccdtReading.state === "ok") reading = ccdtReading;
+        }
+      }
       limits.claude[account.id] = cacheClaudeLimits(limits.claude[account.id], reading);
       heartbeat();
     }
